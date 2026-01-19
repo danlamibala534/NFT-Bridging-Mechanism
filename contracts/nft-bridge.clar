@@ -10,6 +10,7 @@
 (define-data-var bridge-fee uint u1000000)
 (define-data-var bridge-enabled bool true)
 (define-data-var next-bridge-id uint u1)
+(define-data-var fee-balance uint u0)
 
 (define-map bridge-requests uint {
     depositor: principal,
@@ -18,6 +19,7 @@
     destination-chain: (string-ascii 32),
     destination-address: (string-ascii 64),
     amount-stx: uint,
+    fee-amount: uint,
     status: (string-ascii 16),
     created-at: uint,
     claimed-at: (optional uint)
@@ -81,6 +83,7 @@
             destination-chain: destination-chain,
             destination-address: destination-address,
             amount-stx: stx-amount,
+            fee-amount: fee,
             status: "pending",
             created-at: block-height,
             claimed-at: none
@@ -114,6 +117,8 @@
         (nft-contract (get nft-contract bridge-request))
         (token-id (get token-id bridge-request))
         (original-owner (unwrap! (map-get? nft-ownership {contract: nft-contract, token-id: token-id}) ERR_NOT_FOUND))
+        (fee (get fee-amount bridge-request))
+        (amount (get amount-stx bridge-request))
     )
         (asserts! (is-eq tx-sender original-owner) ERR_UNAUTHORIZED)
         (asserts! (is-eq (get status bridge-request) "pending") ERR_ALREADY_EXISTS)
@@ -124,7 +129,8 @@
             claimed-at: (some block-height)
         }))
         
-        (as-contract (stx-transfer? (- (get amount-stx bridge-request) (var-get bridge-fee)) tx-sender original-owner))
+        (as-contract (stx-transfer? (- amount fee) tx-sender original-owner))
+        (var-set fee-balance (+ (var-get fee-balance) fee))
         (ok true)
     )
 )
@@ -147,9 +153,13 @@
 )
 
 (define-public (withdraw-fees)
-    (begin
+    (let (
+        (amount (var-get fee-balance))
+    )
         (asserts! (is-eq tx-sender CONTRACT_OWNER) ERR_UNAUTHORIZED)
-        (as-contract (stx-transfer? (stx-get-balance tx-sender) tx-sender CONTRACT_OWNER))
+        (asserts! (> amount u0) ERR_INVALID_AMOUNT)
+        (var-set fee-balance u0)
+        (as-contract (stx-transfer? amount tx-sender CONTRACT_OWNER))
     )
 )
 
@@ -167,6 +177,10 @@
 
 (define-read-only (is-bridge-enabled)
     (var-get bridge-enabled)
+)
+
+(define-read-only (get-fee-balance)
+    (var-get fee-balance)
 )
 
 (define-read-only (get-nft-owner (nft-contract principal) (token-id uint))
